@@ -678,15 +678,19 @@ def create_irs_noise_filter(files, sdir, sfields,tdir, pcs_filename=None,
     if min(wnum) < 600:
         logger.debug("I believe I'm working with ch1 data")
         foo = np.where(wnum >= 900)
+        # The threshold is chosen assuming an opaque atmosphere at a give temperature.
+        # We assume 30 deg C, which results in an upper threshold of 122RU, which is reasonable for many locations. 
         minv = -2
-        maxv = 105
+        maxv = 122
         pwnumidx=310 #wavenumber index for plotting
         pylim=[100,150] #y axis limits for plotting
     elif max(wnum) > 2800:
         logger.debug("I believe I'm working with ch2 data")
         foo = np.where(wnum >= 2550)
+        # At 2550 cm-1 there can be solar scattering which is why choosing a threshold based on a given temperature does not work.
+        # 5 RU is determined epirically.
         minv = -0.2
-        maxv = 2.0
+        maxv = 5.0
         pwnumidx=1203
         pylim=[0,5]
     else:
@@ -832,15 +836,19 @@ def apply_irs_noise_filter(files, sdir, sfields, tdir, odir, pcs_filename=None, 
     if min(wnum) < 600:
         logger.debug("I believe I'm working with ch1 data")
         foo = np.where(wnum >= 900)
+        # The threshold is chosen assuming an opaque atmosphere at a given temperature.
+        # We assume 30 deg C, which results in an upper threshold of 122RU, which is reasonable for many locations. 
         minv = -2
-        maxv = 105
+        maxv = 122
         pwnumidx=310 #wavenumber index for plotting
         pylim=[100,150] #y limits for plotting
     elif max(wnum) > 2800:
         logger.debug("I believe I'm working with ch2 data")
         foo = np.where(wnum >= 2550)
+        # At 2550 cm-1 there can be solar scattering which is why choosing a threshold based on a given temperature does not work.
+        # 5 RU is determined epirically.
         minv = -0.2
-        maxv = 2.0
+        maxv = 5.0
         pwnumidx=1203
         pylim=[0,5]
     else:
