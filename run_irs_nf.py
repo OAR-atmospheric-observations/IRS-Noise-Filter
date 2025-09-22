@@ -48,6 +48,8 @@ tdir = args.tdir
 create_pca = args.create
 apply_nf = args.apply
 
+print(apply_nf)
+
 if (create_pca is False) & (apply_nf is False):
     logger.fatal("Neither --create nor --apply were specified in the arguments, thus this code will do nothing.")
     sys.exit(0)
@@ -80,54 +82,58 @@ logger.debug(f"Output dir: {odir}")
 logger.debug(f"Temporary dir: {tdir}")
 logger.debug(f"PCS Filename: {tdir}")
 
-# Get the files needed for channel 1
-os.chdir(idir)
-files, err = utils.findfile(idir, "*(ch1|cha|ChA)*.(nc|cdf)")
-rdates = np.array([datetime.strptime(d.split('.')[-3], '%Y%m%d') for d in files])
-foo = np.where((rdates >= start) & (rdates <= end))
 
-rfilenames = np.array(files)[foo]
+#do channel 1, if nfch1 is in odir
+if 'nfch1' in odir:
+    # Get the files needed for channel 1
+    os.chdir(idir)
+    files, err = utils.findfile(idir, "*(ch1|cha|ChA)*.(nc|cdf)")
+    rdates = np.array([datetime.strptime(d.split('.')[-3], '%Y%m%d') for d in files])
+    foo = np.where((rdates >= start) & (rdates <= end))
 
-logger.info(f"Number of Ch1 files: {len(rfilenames)}")
+    rfilenames = np.array(files)[foo]
+    logger.info(f"Number of Ch1 files: {len(rfilenames)}")
 
-if len(rfilenames) >= 1:
+    if len(rfilenames) >= 1:
 
-    pcs_filename = os.path.join(odir, 'irs_nf_ch1.pkl')
+        pcs_filename = os.path.join(odir, 'irs_nf_ch1.pkl')
+        
+        if create_pca:
+            logger.info(f"Creating IRS filter (Ch1)")
+            logger.info(f"Storing in {pcs_filename}")
+            irs_nf.create_irs_noise_filter(rfilenames, sdir, ch1_sfield,tdir,
+                                           pcs_filename=pcs_filename, sky_view_angle=sky_view_angle,use_median_noise=False)
+
+        if apply_nf:
+            logger.info("Applying IRS filter (Ch1)")
+            irs_nf.apply_irs_noise_filter(rfilenames, sdir, ch1_sfield, tdir, odir, 
+                                          pcs_filename=pcs_filename,sky_view_angle=sky_view_angle,use_median_noise=False)
+    logger.info("Finished with Ch1")
     
-    if create_pca:
-        logger.info(f"Creating IRS filter (Ch1)")
-        logger.info(f"Storing in {pcs_filename}")
-        irs_nf.create_irs_noise_filter(rfilenames, sdir, ch1_sfield,  
-                                       pcs_filename=pcs_filename, sky_view_angle=sky_view_angle)
+#do channel 2, if nfch2 is in odir
+if 'nfch2' in odir:
+    # Get the files needed for channel 2
+    os.chdir(idir)
+    files, err = utils.findfile(idir, "*(ch2|chb|ChB)*.(nc|cdf)")
+    rdates = np.array([datetime.strptime(d.split('.')[-3], '%Y%m%d') for d in files])
+    foo = np.where((rdates >= start) & (rdates <= end))
 
-    if apply_nf:
-        logger.info("Applying IRS filter (Ch1)")
-        irs_nf.apply_irs_noise_filter(rfilenames, sdir, ch1_sfield, tdir, odir, 
-                                      pcs_filename=pcs_filename)
-logger.info("Finished with Ch1")
-    
-# Get the files needed for channel 2
-os.chdir(idir)
-files, err = utils.findfile(idir, "*(ch2|chb|ChB)*.(nc|cdf)")
-rdates = np.array([datetime.strptime(d.split('.')[-3], '%Y%m%d') for d in files])
-foo = np.where((rdates >= start) & (rdates <= end))
+    rfilenames = np.array(files)[foo]
 
-rfilenames = np.array(files)[foo]
+    logger.info(f"Number of Ch2 files: {len(rfilenames)}")
 
-logger.info(f"Number of Ch2 files: {len(rfilenames)}")
+    if len(rfilenames) > 1:
 
-if len(rfilenames) >= 1:
+        pcs_filename = os.path.join(odir, 'irs_nf_ch2.pkl')
+        
+        if create_pca:
+            logger.info(f"Creating IRS filter (Ch2)")
+            logger.info(f"Storing in {pcs_filename}")
+            irs_nf.create_irs_noise_filter(rfilenames, sdir, ch2_sfield,tdir,  
+                                           pcs_filename=pcs_filename, sky_view_angle=sky_view_angle)
 
-    pcs_filename = os.path.join(odir, 'irs_nf_ch2.pkl')
-    
-    if create_pca:
-        logger.info(f"Creating IRS filter (Ch2)")
-        logger.info(f"Storing in {pcs_filename}")
-        irs_nf.create_irs_noise_filter(rfilenames, sdir, ch2_sfield,  
-                                       pcs_filename=pcs_filename, sky_view_angle=sky_view_angle)
-
-    if apply_nf:
-        logger.info("Applying IRS filter (Ch2)")
-        irs_nf.apply_irs_noise_filter(rfilenames, sdir, ch2_sfield, tdir, odir, 
-                                      pcs_filename=pcs_filename)
-logger.info("Finished with Ch2")
+        if apply_nf:
+            logger.info("Applying IRS filter (Ch2)")
+            irs_nf.apply_irs_noise_filter(rfilenames, sdir, ch2_sfield, tdir, odir, 
+                                          pcs_filename=pcs_filename, sky_view_angle=sky_view_angle)
+    logger.info("Finished with Ch2")
