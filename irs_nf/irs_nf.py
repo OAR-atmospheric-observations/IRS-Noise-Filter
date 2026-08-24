@@ -13,6 +13,11 @@ import scipy.signal
 
 import matplotlib.pyplot as plt
 
+from irs_nf import utils
+
+# do not show warning messages for fontsize 
+logging.getLogger('matplotlib.font_manager').disabled = True
+
 logger = logging.getLogger("irs_logger")
 
 
@@ -187,20 +192,21 @@ def read_chA_radiance_data(files,sky_view_angle):
         foo = np.where(wnum < 3000)
         wnum = wnum[foo]
         rad = np.squeeze(rad[:, foo])
-        bt = nc['base_time'][0]
+        bt = nc['base_time'][0].astype(float)
         mirror = nc['sceneMirrorAngle'][:]
-        resp = np.squeeze(nc['mean_resp'][:][:,foo])
-        imag = np.squeeze(nc['mean_imag_rad'][:][:,foo])
-        hatchopen = nc['hatchOpen'][:]
-
         try:
             to = nc['time_offset'][:]
         except IndexError:  # ASSISTs are different...
             bt *= 1e-3
             to = nc['time'][:]
+
         try:
+            # AERI have missingDataFlag variable
             cqcflag = nc['missingDataFlag'][:]
         except IndexError:  # ASSIST doesn't have missingDataFlag
+            resp = np.squeeze(nc['mean_resp'][:][:,foo])
+            imag = np.squeeze(nc['mean_imag_rad'][:][:,foo])
+            hatchopen = nc['hatchOpen'][:]
 
             logger.debug(f'Quality control ch data')
             #QC flag for ASSIST (for ch1 data)
@@ -295,6 +301,13 @@ def read_chA_radiance_data(files,sky_view_angle):
     rad = np.squeeze(np.transpose(xrad))
     qcflag = xqcflag
 
+    # only time stamps when rad is larger than 0
+    foo = np.where(rad[:,10]>0)[0]
+    secs = secs[foo]
+    rad = rad[foo,:]
+    qcflag = qcflag[foo]
+
+
     return secs, rad, qcflag, wnum
 
 def read_chB_radiance_data(files,sky_view_angle):
@@ -333,7 +346,7 @@ def read_chB_radiance_data(files,sky_view_angle):
         foo = np.where(wnum < 3000)
         wnum = wnum[foo]
         rad = np.squeeze(rad[:, foo])
-        bt = nc['base_time'][0]
+        bt = nc['base_time'][0].astype(float)
         mirror = nc['sceneMirrorAngle'][:]
         resp = np.squeeze(nc['mean_resp'][:][:,foo])
         imag = np.squeeze(nc['mean_imag_rad'][:][:,foo])
@@ -408,7 +421,7 @@ def read_chB_radiance_data(files,sky_view_angle):
             cqcflag[idx[spikes_2300>5]]=1
 
         except:
-            print('searching for stuck mirror, hatch position, and spikes  using ch1 data failed')
+            logger.debug('searching for stuck mirror, hatch position, and spikes  using ch1 data failed')
             cqcflag = np.zeros_like(to)
 
 
@@ -468,16 +481,15 @@ def read_sum_noise_data(secs,sdir,sfields,sky_view_angle):
 
     times = np.array([datetime.utcfromtimestamp(d) for d in secs])
     yyyymmdd = [d.strftime("%Y%m%d") for d in times]
-
     for ymd,i_ymd in zip(np.unique(yyyymmdd),range(len(np.unique(yyyymmdd)))):
-        sfiles = glob(os.path.join(sdir, f'*sum*{ymd}*.cdf'))
+        sfiles, err = utils.findfile(sdir, "*sum*"+ymd+"*.(nc|cdf)")
         for j, sfile in enumerate(sorted(sfiles)):
             logger.debug(f'Loading {sfile}')
             nc = Dataset(sfile)
             nwnum = nc[sfields[0]][:]
             nrad = nc[sfields[1]][:]
             mirror = nc['sceneMirrorAngle'][:]
-            bt = nc['base_time'][0]
+            bt = nc['base_time'][0].astype(float)
 
             try:
                 to = nc['time_offset'][:]
@@ -485,18 +497,19 @@ def read_sum_noise_data(secs,sdir,sfields,sky_view_angle):
                 bt *= 1e-3
                 to = nc['time'][:]
             
-            #The noise spectra shows an artifical spike at around 675 cm-1, interpolate
-            foo = np.argmin(np.abs(nwnum-675))
-            nrad[:,foo]=np.nan
-            #now interpolate over nan gap
-            nans, x= np.isnan(nrad[:,:]), lambda z: z.nonzero()[0]
-            nrad[nans]=np.interp(x(nans),x(~nans),nrad[~nans])
-
 
             #QC flag for ASSIST (for summary data)
             #1. It flags spikes caused by slow mirror movement (it may affect scene #1 since a HBB view is included in the average (based on suggestions from Vincent incent Michaud-Belleau, LR Tech
             #2. If noise has temporal spikes this can have large impacts on noise filtered radiances, remove any spikes in noise and linearly interpolate in time
             try:
+                #The noise spectra shows an artifical spike at around 675 cm-1 for ASSIST, interpolate
+                foo = np.argmin(np.abs(nwnum-675))
+                nrad[:,foo]=np.nan
+                #now interpolate over nan gap
+                nans, x= np.isnan(nrad[:,:]), lambda z: z.nonzero()[0]
+                nrad[nans]=np.interp(x(nans),x(~nans),nrad[~nans])
+
+
                 cqcflag = np.zeros_like(to)
                 #1.
                 ratio_spikes_700=find_spikes(nc['mean_Tb_700_705'][:],6)
@@ -558,7 +571,7 @@ def read_sum_noise_data(secs,sdir,sfields,sky_view_angle):
                 nrad=nrad_.T
 
             except:
-                print('searching for spikes (summary files')
+                logger.debug('no additional quality control for sum files done, probably because it is an AERI')
                 cqcflag = np.zeros_like(to)
 
 
@@ -576,7 +589,6 @@ def read_sum_noise_data(secs,sdir,sfields,sky_view_angle):
 
                 to = to[bar]
                 nrad = nrad[bar]
-
 
             if i_ymd == 0:
                 xsecs = bt + to
@@ -626,14 +638,13 @@ def create_irs_noise_filter(files, sdir, sfields,tdir, pcs_filename=None,
     """
 
     # Read in the radiance data
-    if 'ChA' in ''.join(files) or 'chA' in ''.join(files):
+    if 'ChA' in ''.join(files) or 'chA' in ''.join(files) or 'ch1' in ''.join(files):
         secs,rad,qcflag,wnum = read_chA_radiance_data(files,sky_view_angle)
-    elif 'ChB' in ''.join(files) or 'chB' in ''.join(files):
+    elif 'ChB' in ''.join(files) or 'chB' in ''.join(files) or 'ch2' in ''.join(files):
         secs,rad,qcflag,wnum = read_chB_radiance_data(files,sky_view_angle)
 
     # Now read in the summary files
     nsecs,nrad,nqcflag,nwnum=read_sum_noise_data(secs,sdir,sfields,sky_view_angle)
-
 
     #Add ncqcflag to qcflag
     logger.debug(f"Merge QC flags for sum and Ch")
@@ -708,8 +719,8 @@ def create_irs_noise_filter(files, sdir, sfields,tdir, pcs_filename=None,
         plt.ylim(pylim)
         plt.ylabel('Radiance at '+str(round(wnum[pwnumidx]))+' cm-1')
         plt.xlabel('Seconds')
-        plt.title('Step: Create PC for period '+files[0].split('.')[1]+' to '+files[-1].split('.')[1])
-        plt.savefig(os.path.join(tdir,'Create_PCA_radiance'+files[0].split('.')[1]+'_'+files[-1].split('.')[1]+'.png'))
+        plt.title('Step: Create PC for period '+files[0].split('.')[-3]+' to '+files[-1].split('.')[-3])
+        plt.savefig(os.path.join(tdir,'Create_PCA_radiance'+files[0].split('.')[-3]+'_'+files[-1].split('.')[-3]+'.png'))
 
     # If the number of good spectra is too small, then we should abort
     if len(good[0]) <= 3*len(wnum):
@@ -780,9 +791,9 @@ def apply_irs_noise_filter(files, sdir, sfields, tdir, odir, pcs_filename=None, 
     files = new_files
 
     # Read in the radiance data
-    if 'ChA' in ''.join(files) or 'chA' in ''.join(files):
+    if 'ChA' in ''.join(files) or 'chA' in ''.join(files) or 'ch1' in ''.join(files):
         secs,rad,qcflag,wnum = read_chA_radiance_data(files,sky_view_angle)
-    elif 'ChB' in ''.join(files) or 'chB' in ''.join(files):
+    elif 'ChB' in ''.join(files) or 'chB' in ''.join(files) or 'ch1' in ''.join(files):
         secs,rad,qcflag,wnum = read_chB_radiance_data(files,sky_view_angle)
 
 
@@ -933,8 +944,8 @@ def apply_irs_noise_filter(files, sdir, sfields, tdir, odir, pcs_filename=None, 
         plt.ylim(pylim)
         plt.ylabel('Radiance at '+str(round(wnum[pwnumidx]))+' cm-1')
         plt.xlabel('Seconds')
-        plt.title('Step: Apply PC for period '+files[0].split('.')[1]+' to '+files[-1].split('.')[1])
-        plt.savefig(os.path.join(tdir,'Apply_PCA_radiance'+files[0].split('.')[1]+'_'+files[-1].split('.')[1]+'.png'))
+        plt.title('Step: Apply PC for period '+files[0].split('.')[-3]+' to '+files[-1].split('.')[-3])
+        plt.savefig(os.path.join(tdir,'Apply_PCA_radiance'+files[0].split('.')[-3]+'_'+files[-1].split('.')[-3]+'.png'))
 
 
     # Now place the noise-filtered data back into the netCDF files, and copy them to the output directory
@@ -948,7 +959,7 @@ def apply_irs_noise_filter(files, sdir, sfields, tdir, odir, pcs_filename=None, 
 
         nc = Dataset(fn, 'a')
         rad = nc['mean_rad'][:]
-        bt = nc['base_time'][0]
+        bt = nc['base_time'][0].astype(float)
         
         if 'time_offset' in nc.variables.keys():
             to = nc['time_offset'][:]   
@@ -973,9 +984,11 @@ def apply_irs_noise_filter(files, sdir, sfields, tdir, odir, pcs_filename=None, 
                 missingDataFlag[j]=0
 
         nc['mean_rad'][:] = rad
-        nc.createVariable('missingDataFlag',np.int32,('time'))
-        nc['missingDataFlag'][:]=missingDataFlag
-        nc['missingDataFlag'].comment='Missing data flag created while doing the PCA noise filtering. 0: good, 1: flagged. Only good data were noise filtered. The flag includes stuck mirror, lossse in responsivity, spikes due to errors in mirror movement, hatch closed, zenith view.'  
+        # add missingDataFlag as new variable if it does not already exist
+        if not 'missingDataFlag' in nc.variables:
+            nc.createVariable('missingDataFlag',np.int32,('time'))
+            nc['missingDataFlag'][:]=missingDataFlag
+            nc['missingDataFlag'].comment='Missing data flag created while doing the PCA noise filtering. 0: good, 1: flagged. Only good data were noise filtered. The flag includes stuck mirror, lossse in responsivity, spikes due to errors in mirror movement, hatch closed, zenith view.'  
         nc.setncattr('Noise_filter_comment', f'PCA noise filter was applied to the data, with {nvecs}'
                                              f' PCs used in the reconstruction')
         nc.setncattr('Noise_filter_comment2', pca_comment)
@@ -983,14 +996,6 @@ def apply_irs_noise_filter(files, sdir, sfields, tdir, odir, pcs_filename=None, 
 
         logger.debug(f"Final data in {os.path.join(odir, os.path.basename(fn))}")
         move(fn, os.path.join(odir, os.path.basename(fn)))
-
-
- #   #remove the remaining files from  tmp
- #   for fn in files[:-1]:
- #       print('remove '+fn)
- #       os.remove(fn)
-
-
 
 
 
